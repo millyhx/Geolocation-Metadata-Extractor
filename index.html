@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en" class="scroll-smooth">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>exifreveal</title>
+  <meta name="description" content="Extract EXIF & GPS metadata from photos and plot on a map. Built with TailwindCSS + Leaflet + exifr." />
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          boxShadow: {
+            glow: '0 10px 25px -10px rgba(99,102,241,.4)',
+          },
+        }
+      },
+      darkMode: 'class'
+    }
+  </script>
+  <!-- Leaflet Map -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <!-- exifr for EXIF parsing -->
+  <script src="https://unpkg.com/exifr/dist/full.umd.js"></script>
+  <style>
+    #map { height: 340px; }
+  </style>
+</head>
+<body class="min-h-screen bg-gradient-to-b from-slate-50 to-white dark:from-slate-900 dark:to-slate-950 text-slate-800 dark:text-slate-100">
+  <header class="sticky top-0 z-30 backdrop-blur bg-white/60 dark:bg-slate-900/60 border-b border-slate-200/60 dark:border-slate-800/60">
+    <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div>
+          <h1 class="text-lg font-semibold tracking-tight">Geolocation Metadata Extractor</h1>
+          <p class="text-xs text-slate-500 dark:text-slate-400">Extract EXIF & GPS from photos, view on a map, and copy coordinates.</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="darkToggle" class="inline-flex items-center gap-2 text-xs px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 transition">
+          <span id="themeLabel">Dark</span>
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="w-4 h-4"><path d="M21.752 15.002A9.718 9.718 0 0 1 12 21.75c-5.385 0-9.75-4.365-9.75-9.75 0-4.836 3.46-8.858 8.032-9.64a.75.75 0 0 1 .86.991A7.5 7.5 0 0 0 19.5 15.71a.75.75 0 0 1 1.003.843 9.83 9.83 0 0 1-.751 2.449z"/></svg>
+        </button>
+        <a href="#howto" class="text-xs px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800">How it works</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-6xl mx-auto px-4 py-8 grid lg:grid-cols-5 gap-6">
+    <!-- Left: Uploader + Preview + Details -->
+    <section class="lg:col-span-3 space-y-6">
+      <!-- Uploader Card -->
+      <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/70 shadow-sm">
+        <div class="p-4 sm:p-6">
+          <h2 class="text-base font-semibold mb-3">Upload photo</h2>
+          <div id="dropzone" class="relative flex flex-col items-center justify-center gap-2 border-2 border-dashed rounded-xl p-8 text-center cursor-pointer transition bg-slate-50/60 dark:bg-slate-800/40 border-slate-300/60 dark:border-slate-700 hover:bg-slate-100/80 dark:hover:bg-slate-800">
+            <input id="fileInput" type="file" accept="image/*" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-10 h-10 text-slate-400"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 7.5 12 3m0 0L7.5 7.5M12 3v13.5"/></svg>
+            <p class="text-sm text-slate-600 dark:text-slate-300"><span class="font-medium text-indigo-600">Click to upload</span> or drag & drop</p>
+            <p class="text-xs text-slate-500">JPEG, JPG, PNG, HEIC (if supported by your browser)</p>
+          </div>
+          <div id="status" class="mt-3 text-sm text-slate-500 hidden">Parsing metadata…</div>
+        </div>
+      </div>
+
+      <!-- Preview Card -->
+      <div class="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/70 shadow-sm">
+        <div class="p-4 sm:p-6">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-base font-semibold">Preview</h2>
+            <button id="clearBtn" class="text-xs px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50" disabled>Clear</button>
+          </div>
+          <div id="previewWrap" class="aspect-video bg-slate-100 dark:bg-slate-800/70 rounded-xl grid place-content-center text-slate-400">
+            <div class="text-center">
+              <div class="mb-1">No image loaded</div>
+              <div class="text-xs">Upload a photo to see preview</div>
+            </div>
+          </div>
+          <div id="fileMeta" class="mt-3 text-xs text-slate-500 hidden"></div>
+        </div>
+      </div>
+
+      <!-- EXIF Details Card -->
+      <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/70 shadow-sm">
+        <div class="p-4 sm:p-6">
+          <h2 class="text-base font-semibold mb-3">Metadata</h2>
+          <div id="alerts" class="space-y-2 mb-3"></div>
+          <dl id="exifDetails" class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 text-sm">
+            <!-- Filled dynamically -->
+          </dl>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right: Map & Coordinates -->
+    <aside class="lg:col-span-2 space-y-6">
+      <!-- Map Card -->
+      <div class="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/70 shadow-sm">
+        <div class="p-4 sm:p-6">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-base font-semibold">Location</h2>
+            <div class="text-xs text-slate-500" id="accuracy"></div>
+          </div>
+          <div id="map" class="rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800/70"></div>
+          <div id="coordPanel" class="mt-4 hidden">
+            <div class="grid grid-cols-1 gap-2">
+              <div class="flex items-center justify-between gap-2 p-2 rounded-lg border border-slate-200 dark:border-slate-700">
+                <div>
+                  <div class="text-xs text-slate-500">Decimal</div>
+                  <div id="coordsDec" class="font-mono text-sm"></div>
+                </div>
+                <button data-copy="dec" class="copyBtn text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800">Copy</button>
+              </div>
+              <div class="flex items-center justify-between gap-2 p-2 rounded-lg border border-slate-200 dark:border-slate-700">
+                <div>
+                  <div class="text-xs text-slate-500">DMS</div>
+                  <div id="coordsDms" class="font-mono text-sm"></div>
+                </div>
+                <button data-copy="dms" class="copyBtn text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800">Copy</button>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <a id="openGmaps" target="_blank" rel="noopener" class="text-xs px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800">Open in Google Maps</a>
+                <a id="openOSM" target="_blank" rel="noopener" class="text-xs px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800">Open in OpenStreetMap</a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tips Card -->
+      <div id="howto" class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/70 shadow-sm">
+        <div class="p-4 sm:p-6 space-y-2 text-sm text-slate-600 dark:text-slate-300">
+          <h2 class="text-base font-semibold">How it works</h2>
+          <p>This tool reads <span class="font-medium">EXIF metadata</span> embedded in photos (e.g., camera make/model, capture time) and <span class="font-medium">GPS tags</span> (latitude/longitude) when available, then places the location on the map. Many messaging apps strip EXIF data, so some images will have no GPS info.</p>
+          <ul class="list-disc ml-5 space-y-1">
+            <li>Works best with original photos (e.g., straight from camera or phone).</li>
+            <li>We <span class="font-medium">process everything locally</span> in your browser — nothing is uploaded.</li>
+            <li>If no GPS data is found, try a different image or exporting the original file.</li>
+          </ul>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="max-w-6xl mx-auto px-4 pb-10 text-xs text-slate-500 dark:text-slate-400">
+    <div class="flex flex-col sm:flex-row gap-2 sm:items-center sm:justify-between">
+      <p>Built for OSINT purposes • Tailwind + Leaflet + exifr By Melisa Ozyurt</p>
+      <p>Map © OpenStreetMap contributors</p>
+    </div>
+  </footer>
+
+  <script>
+    // --- Theme toggle ---
+    const root = document.documentElement;
+    const darkToggle = document.getElementById('darkToggle');
+    const themeLabel = document.getElementById('themeLabel');
+    function applyTheme() {
+      const saved = localStorage.getItem('theme') || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      if (saved === 'dark') {
+        root.classList.add('dark'); themeLabel.textContent = 'Light';
+      } else { root.classList.remove('dark'); themeLabel.textContent = 'Dark'; }
+    }
+    applyTheme();
+    darkToggle.addEventListener('click', () => {
+      const next = root.classList.contains('dark') ? 'light' : 'dark';
+      localStorage.setItem('theme', next); applyTheme();
+    });
+
+    // --- Elements ---
+    const dropzone = document.getElementById('dropzone');
+    const fileInput = document.getElementById('fileInput');
+    const statusEl = document.getElementById('status');
+    const previewWrap = document.getElementById('previewWrap');
+    const fileMeta = document.getElementById('fileMeta');
+    const clearBtn = document.getElementById('clearBtn');
+    const exifDetails = document.getElementById('exifDetails');
+    const alerts = document.getElementById('alerts');
+    const accuracyEl = document.getElementById('accuracy');
+    const coordPanel = document.getElementById('coordPanel');
+    const coordsDec = document.getElementById('coordsDec');
+    const coordsDms = document.getElementById('coordsDms');
+    const openGmaps = document.getElementById('openGmaps');
+    const openOSM = document.getElementById('openOSM');
+
+    // --- Helpers ---
+    function bytesToSize(bytes) {
+      const sizes = ['Bytes', 'KB', 'MB', 'GB'];
+      if (bytes === 0) return '0 Byte';
+      const i = Math.floor(Math.log(bytes) / Math.log(1024));
+      return (bytes / Math.pow(1024, i)).toFixed(1) + ' ' + sizes[i];
+    }
+
+    function dms(n, latlon) {
+      const dir = latlon === 'lat' ? (n >= 0 ? 'N' : 'S') : (n >= 0 ? 'E' : 'W');
+      const abs = Math.abs(n);
+      const d = Math.floor(abs);
+      const mFloat = (abs - d) * 60;
+      const m = Math.floor(mFloat);
+      const s = ((mFloat - m) * 60).toFixed(2);
+      return `${d}°${m}'${s}" ${dir}`;
+    }
+
+    function showAlert(type, msg) {
+      const colors = type === 'warn'
+        ? 'bg-amber-50 text-amber-900 border-amber-200 dark:bg-amber-900/20 dark:text-amber-200 dark:border-amber-800'
+        : 'bg-rose-50 text-rose-900 border-rose-200 dark:bg-rose-900/20 dark:text-rose-200 dark:border-rose-800';
+      const div = document.createElement('div');
+      div.className = `text-xs border rounded-lg px-3 py-2 ${colors}`;
+      div.textContent = msg;
+      alerts.appendChild(div);
+    }
+
+    function clearUI() {
+      alerts.innerHTML = '';
+      exifDetails.innerHTML = '';
+      accuracyEl.textContent = '';
+      coordPanel.classList.add('hidden');
+      coordsDec.textContent = '';
+      coordsDms.textContent = '';
+      previewWrap.innerHTML = `<div class="text-center text-slate-400"><div class="mb-1">No image loaded</div><div class="text-xs">Upload a photo to see preview</div></div>`;
+      fileMeta.classList.add('hidden');
+      statusEl.classList.add('hidden');
+      clearBtn.disabled = true;
+      if (marker) { marker.remove(); marker = null; }
+      if (accuracyCircle) { accuracyCircle.remove(); accuracyCircle = null; }
+      if (map) { map.setView([20,0], 2); }
+    }
+
+    // --- Drag & Drop ---
+    ['dragenter','dragover'].forEach(evt => dropzone.addEventListener(evt, e => { e.preventDefault(); e.stopPropagation(); dropzone.classList.add('ring-2','ring-indigo-500','bg-indigo-50/40','dark:bg-indigo-500/10'); }));
+    ;['dragleave','drop'].forEach(evt => dropzone.addEventListener(evt, e => { e.preventDefault(); e.stopPropagation(); dropzone.classList.remove('ring-2','ring-indigo-500','bg-indigo-50/40','dark:bg-indigo-500/10'); }));
+    dropzone.addEventListener('drop', e => { const files = [...e.dataTransfer.files].filter(f => f.type.startsWith('image/')); if (files.length) handleFile(files[0]); });
+    fileInput.addEventListener('change', e => { if (e.target.files && e.target.files[0]) handleFile(e.target.files[0]); });
+    clearBtn.addEventListener('click', clearUI);
+
+    // --- Map init ---
+    let map = L.map('map', { zoomControl: true, attributionControl: true }).setView([20,0], 2);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '© OpenStreetMap contributors'
+    }).addTo(map);
+    let marker = null;
+    let accuracyCircle = null;
+
+    function setMap(lat, lon, acc) {
+      const latLng = [lat, lon];
+      map.setView(latLng, 15);
+      if (marker) marker.remove();
+      marker = L.marker(latLng).addTo(map);
+      if (accuracyCircle) { accuracyCircle.remove(); accuracyCircle = null; }
+      if (acc && !isNaN(acc)) {
+        accuracyCircle = L.circle(latLng, { radius: acc }).addTo(map);
+        accuracyEl.textContent = `± ${Math.round(acc)} m`;
+      } else { accuracyEl.textContent = ''; }
+    }
+
+    // --- Core processing ---
+    async function handleFile(file) {
+      try {
+        clearUI();
+        statusEl.classList.remove('hidden');
+        statusEl.textContent = 'Parsing metadata…';
+        clearBtn.disabled = false;
+
+        // Preview
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => URL.revokeObjectURL(url);
+        img.src = url;
+        img.alt = file.name;
+        img.className = 'w-full h-auto rounded-xl';
+        previewWrap.innerHTML = '';
+        previewWrap.appendChild(img);
+        fileMeta.classList.remove('hidden');
+        fileMeta.textContent = `${file.name} • ${file.type || 'image'} • ${bytesToSize(file.size)}`;
+
+        // Parse EXIF (core + gps)
+        const [core, gps] = await Promise.all([
+          exifr.parse(file).catch(() => null),
+          exifr.gps(file).catch(() => null)
+        ]);
+
+        statusEl.textContent = '';
+        statusEl.classList.add('hidden');
+
+        // Populate EXIF fields
+        const fields = [];
+        if (core) {
+          const date = core.DateTimeOriginal || core.CreateDate || core.ModifyDate || null;
+          const make = core.Make || null;
+          const model = core.Model || null;
+          const lens = core.LensModel || core.Lens || null;
+          const focal = core.FocalLength ? (typeof core.FocalLength === 'number' ? `${core.FocalLength} mm` : `${core.FocalLength}`) : null;
+          const iso = core.ISO || null;
+          const fnum = core.FNumber ? `f/${core.FNumber}` : null;
+          const exp = core.ExposureTime ? (core.ExposureTime < 1 ? `1/${Math.round(1/core.ExposureTime)}` : `${core.ExposureTime}s`) : null;
+          const orientation = core.Orientation || null;
+          const software = core.Software || null;
+
+          fields.push(['Captured', date ? new Date(date).toLocaleString() : '—']);
+          fields.push(['Camera', (make||model) ? [make, model].filter(Boolean).join(' ') : '—']);
+          if (lens) fields.push(['Lens', lens]);
+          if (focal || fnum || iso || exp) fields.push(['Exposure', [focal, fnum, iso ? `ISO ${iso}` : null, exp].filter(Boolean).join(' • ')]);
+          if (orientation) fields.push(['Orientation', orientation]);
+          if (software) fields.push(['Software', software]);
+        }
+
+        let lat = null, lon = null, alt = null, dir = null, acc = null, speed = null;
+        if (gps) {
+          lat = gps.latitude ?? gps.lat ?? null;
+          lon = gps.longitude ?? gps.lon ?? null;
+          alt = gps.altitude ?? null;
+          dir = gps.imgDirection ?? gps.GPSImgDirection ?? null;
+          acc = gps.hPositioningError ?? gps.accuracy ?? gps.GPSHPositioningError ?? null;
+          speed = gps.speed ?? null;
+        }
+
+        // Coordinates UI
+        if (lat != null && lon != null && isFinite(lat) && isFinite(lon)) {
+          setMap(lat, lon, acc);
+          coordPanel.classList.remove('hidden');
+          coordsDec.textContent = `${lat.toFixed(6)}, ${lon.toFixed(6)}`;
+          coordsDms.textContent = `${dms(lat,'lat')}, ${dms(lon,'lon')}`;
+          openGmaps.href = `https://www.google.com/maps?q=${lat},${lon}`;
+          openOSM.href = `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=17/${lat}/${lon}`;
+          if (alt != null) fields.push(['Altitude', `${Math.round(alt)} m`]);
+          if (dir != null) fields.push(['Direction', `${Math.round(dir)}°`]);
+          if (speed != null) fields.push(['Speed', `${speed} m/s`]);
+        } else {
+          showAlert('warn', 'No GPS location found in this image. Some apps remove EXIF data on share/export.');
+        }
+
+        if (!core && !gps) {
+          showAlert('err', 'Could not read metadata. Try a different file or the original image.');
+        }
+
+        // Render details
+        if (fields.length === 0) {
+          exifDetails.innerHTML = '<div class="text-sm text-slate-500">No readable EXIF fields.</div>';
+        } else {
+          exifDetails.innerHTML = fields.map(([k,v]) => `
+            <div>
+              <dt class="text-slate-500 text-xs mb-1">${k}</dt>
+              <dd class="font-medium">${v}</dd>
+            </div>
+          `).join('');
+        }
+
+      } catch (err) {
+        console.error(err);
+        statusEl.textContent = '';
+        statusEl.classList.add('hidden');
+        showAlert('err', 'Unexpected error while parsing the image. Check the console for details.');
+      }
+    }
+
+    // --- Copy buttons ---
+    document.addEventListener('click', async (e) => {
+      if (e.target.classList.contains('copyBtn')) {
+        const type = e.target.getAttribute('data-copy');
+        const text = type === 'dms' ? coordsDms.textContent : coordsDec.textContent;
+        if (!text) return;
+        try {
+          await navigator.clipboard.writeText(text);
+          const prev = e.target.textContent; e.target.textContent = 'Copied!';
+          setTimeout(() => e.target.textContent = prev, 1200);
+        } catch (_) {}
+      }
+    });
+  </script>
+</body>
+</html>
